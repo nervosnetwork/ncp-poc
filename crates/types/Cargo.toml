@@ -1,6 +1,15 @@
 [package]
 name = "ncp-types"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [dependencies]
+
+# workspace
+ckb-types = { workspace = true }
+ckb-vm-syscall-tracer = { workspace = true }
+
+[lints]
+workspace = true
