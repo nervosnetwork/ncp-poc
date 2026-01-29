@@ -1,16 +1,36 @@
 [workspace]
 members = [
-    "bin/host",
-    "crates/types"
+  "bin/host",
+  "crates/executor/execution-mode",
+  "crates/executor/replay-mode",
+  "crates/types",
 ]
 exclude = []
 resolver = "3"
 
+
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/LimeChain/ncp"
+homepage = "https://github.com/LimeChain/ncp"
+exclude = ["**/target"]
+version = "0.0.1"
+
+
 [workspace.dependencies]
+reqwest = "0.13.1"
+serde_json = "1.0.94"
+serde = { version = "1.0.149", default-features = false, features = ["derive"] }
+wincode = "0.2.3"
+wincode-derive = "0.2.3"
 
 # workspace
+ckb-replay-mode = { path = "./crates/executor/replay-mode" }
+ckb-execution-mode = { path = "./crates/executor/execution-mode" }
 
-# sp1
+# ckb
+ckb-types = "1.0.2"
+ckb-vm-syscall-tracer = "1.0.0"
 
 [workspace.lints]
 rust.missing_debug_implementations = "warn"
