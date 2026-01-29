@@ -1,6 +1,7 @@
 use ckb_types::packed::{Header, Transaction};
 use ckb_vm_syscall_tracer::generated::traces::Syscalls;
 use ckb_vm_syscall_tracer::{BinaryLocator, CollectorResult};
+pub mod error;
 
 #[derive(Clone, Debug)]
 pub struct HistoricalWitness {

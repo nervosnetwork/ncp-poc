@@ -10,6 +10,7 @@ repository.workspace = true
 # workspace
 ckb-types = { workspace = true }
 ckb-vm-syscall-tracer = { workspace = true }
+derive_more = { version = "2.1.1", features = ["from", "display"] }
 
 [lints]
 workspace = true
