@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# CKB Block Fetcher - Fetch blocks by height and process transactions with SP1
+#
+# Usage:
+#   ./block-fetcher --height 1000000 [--count 5] [--rpc-url URL] [--network mainnet|testnet] [--report-path report.csv]
+#
+# Requires: curl, jq, and the ckb-host binary (cargo run --bin ckb-host or ckb-host on PATH)
+
+set -euo pipefail
+
+HEIGHT=""
+COUNT=5
+RPC_URL="https://mainnet.ckb.dev"
+NETWORK="mainnet"
+REPORT_PATH="report.csv"
+HOST_CMD=""
+
+usage() {
+    echo "Usage: $0 --height HEIGHT [--count N] [--rpc-url URL] [--network mainnet|testnet] [--report-path PATH] [--host-cmd CMD]"
+    echo ""
+    echo "  --height       Starting block height (required)"
+    echo "  --count        Number of blocks to fetch (default: 5, max: 100)"
+    echo "  --rpc-url      CKB RPC URL (default: https://mainnet.ckb.dev)"
+    echo "  --network      mainnet or testnet (default: mainnet)"
+    echo "  --report-path  CSV report path (default: report.csv)"
+    echo "  --host-cmd     Command to run for each tx; default: cargo run --release --bin ckb-host --manifest-path ../../Cargo.toml"
+    exit 1
+}
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --height)      HEIGHT="$2"; shift 2 ;;
+        --count)       COUNT="$2";  shift 2 ;;
+        --rpc-url)     RPC_URL="$2"; shift 2 ;;
+        --network)     NETWORK="$2"; shift 2 ;;
+        --report-path) REPORT_PATH="$2"; shift 2 ;;
+        --host-cmd)    HOST_CMD="$2"; shift 2 ;;
+        -h|--help)     usage ;;
+        *) echo "Unknown option: $1"; usage ;;
+    esac
+done
+
+if [[ -z "$HEIGHT" ]]; then
+    echo "Error: --height is required"
+    usage
+fi
+
+if [[ ! "$COUNT" =~ ^[0-9]+$ ]] || [[ "$COUNT" -lt 1 ]] || [[ "$COUNT" -gt 100 ]]; then
+    echo "Error: --count must be between 1 and 100"
+    exit 1
+fi
+
+# Default host command: prefer ckb-host on PATH, otherwise try cargo run in current dir
+if [[ -z "$HOST_CMD" ]]; then
+    if command -v ckb-host &>/dev/null; then
+        HOST_CMD="ckb-host"
+    else
+        HOST_CMD="cargo run --release --bin ckb-host --"
+    fi
+fi
+
+RPC_URL="${RPC_URL%/}"
+
+# Fetch one block via JSON-RPC and output one tx hash per line
+fetch_block_tx_hashes() {
+    local block_num="$1"
+    local block_hex
+    block_hex=$(printf '0x%x' "$block_num")
+    local id="${2:-1}"
+    local req
+    req=$(jq -n \
+        --arg block "$block_hex" \
+        --argjson id "$id" \
+        '{ jsonrpc: "2.0", method: "get_block_by_number", params: [$block, "0x2"], id: $id }')
+    curl -sS -X POST "$RPC_URL/" \
+        -H "Content-Type: application/json" \
+        -d "$req" \
+    | jq -r 'if .error then error("ERROR: " + .error.message) else . end
+        | (.result // {}) | (.transactions // [])[]
+        | if type == "string" then . else (.hash // .tx_hash // empty) end
+        | select(. != null and . != "")'
+}
+
+echo "Fetching $COUNT blocks starting from height $HEIGHT..."
+
+TX_HASHES=()
+for (( i = 0; i < COUNT; i++ )); do
+    block_num=$(( HEIGHT + i ))
+    echo "Fetching block $block_num..."
+    before=${#TX_HASHES[@]}
+    while IFS= read -r line; do
+        if [[ -z "$line" ]]; then continue; fi
+        if [[ "$line" == ERROR:* ]]; then
+            echo "  RPC error: $line" >&2
+            exit 1
+        fi
+        TX_HASHES+=( "$line" )
+    done < <(fetch_block_tx_hashes "$block_num" "$(( i + 1 ))")
+    in_block=$((${#TX_HASHES[@]} - before))
+    echo "  Block $block_num: $in_block transactions"
+done
+
+# Dedupe not needed if we're just appending per block; we have one flat list
+TOTAL=${#TX_HASHES[@]}
+echo ""
+echo "=== Processing $TOTAL transactions ==="
+
+SUCCESSFUL=()
+FAILED=()
+i=0
+if [[ $TOTAL -gt 0 ]]; then
+    for tx in "${TX_HASHES[@]}"; do
+        i=$(( i + 1 ))
+        echo ""
+        echo "[$i/$TOTAL] Processing transaction: $tx"
+        if $HOST_CMD --tx-hash "$tx" --rpc-url "$RPC_URL" --network "$NETWORK" --report-path "$REPORT_PATH"; then
+            echo "  ✓ Successfully processed transaction"
+            SUCCESSFUL+=( "$tx" )
+        else
+            echo "  ✗ Failed to process transaction"
+            FAILED+=( "$tx" )
+        fi
+    done
+fi
+
+echo ""
+echo "=== Processing Summary ==="
+echo "Total transactions: $TOTAL"
+echo "Successful: ${#SUCCESSFUL[@]}"
+echo "Failed: ${#FAILED[@]}"
+echo ""
+echo "=== Successful Transactions ==="
+if [[ ${#SUCCESSFUL[@]} -eq 0 ]]; then
+    echo "None"
+else
+    for i in "${!SUCCESSFUL[@]}"; do
+        echo "  $(( i + 1 )). ${SUCCESSFUL[$i]}"
+    done
+fi
+echo ""
+echo "=== Failed Transactions ==="
+if [[ ${#FAILED[@]} -eq 0 ]]; then
+    echo "None"
+else
+    for i in "${!FAILED[@]}"; do
+        echo "  $(( i + 1 )). ${FAILED[$i]}"
+    done
+fi
+echo ""
+echo "=== Completed ==="

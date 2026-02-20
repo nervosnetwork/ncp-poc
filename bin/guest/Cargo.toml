@@ -1,8 +1,0 @@
-[workspace.package]
-[package]
-name = "ckb-guest"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-wincode = "0.2.3"

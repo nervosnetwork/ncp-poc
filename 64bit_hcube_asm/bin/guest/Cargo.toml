@@ -1,0 +1,43 @@
+[package]
+name = "ckb-guest"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+# rkyv for zero-copy serialization to guest
+rkyv = "0.8.14"
+thiserror = "2.0.12"
+
+# ckb
+ckb-hash = { version = "1.0.1", default-features = false, features = ["ckb-contract"]}
+ckb-vm = { version = "0.24.0", features = ["asm"] }
+ckb-vm-fuzzing-utils = "1.0.0"
+protobuf-ckb-syscalls = "1.0.0"
+
+ncp-dto = { path = "../../crates/ncp-dto" }
+# primitives
+
+# sp1 - 6.0.0
+sp1-zkvm = "6.0.0"
+# sp1 - 6.0.0-beta.1
+# sp1-zkvm = "6.0.0-beta.1"
+
+
+[patch.crates-io]
+# This is a workaround to use a custom fork of ckb-vm, to avoid pulling dependencies from crates.io that are not compatible with zkvm
+# ckb-vm = { path = "../../../forks/ckb-vm" }
+ckb-vm = { path = "../../../forks/ckb-vm-asm" }
+protobuf-ckb-syscalls = { path = "../../../forks/ckb-vm-contrib/protobuf-ckb-syscalls" }
+ckb-vm-fuzzing-utils = { path = "../../../forks/ckb-vm-contrib/ckb-vm-fuzzing-utils" }
+
+# sp1 - 6.0.0-beta.1
+# sp1-zkvm = { git = "https://github.com/LimeChain/sp1", branch = "hypercube" }
+
+[profile.release]
+# TODO: lto=true may expose to LLVM optimization bugs more often. `false` option is still performant and have the lowest risk of LLVM bugs.
+# Default opt-level=3 is fast enough, no need to override
+lto = "thin" 
+codegen-units = 1 
+panic = "abort"

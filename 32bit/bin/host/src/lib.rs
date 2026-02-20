@@ -1,0 +1,285 @@
+mod cli;
+mod collect_vm_creation;
+mod collect_vm_syscalls;
+mod config;
+mod macros;
+mod report;
+mod rpc_client;
+mod tx_converter;
+mod type_id;
+mod vefier_context;
+
+use ckb_script::{ScriptGroup, ScriptGroupType, ScriptVersion};
+use ckb_types::bytes::Bytes;
+use ckb_types::packed::{Byte32, RawTransaction};
+use ckb_types::prelude::*;
+use ckb_vm_syscall_tracer::generated::traces::Syscalls;
+use ckb_vm_syscall_tracer::{BinaryLocator, CollectorKey, CollectorResult};
+use ncp_types::TransactionProofContext;
+use ncp_types::error::{HostError, Result};
+use ncp_types::guest_output::GuestOutput;
+use sp1_sdk::{Prover, ProverClient, SP1Stdin};
+
+use std::path::PathBuf;
+
+use crate::collect_vm_syscalls::collect_vm_syscalls_for_group;
+use crate::report::PersistExecutionReport;
+use crate::rpc_client::{DEFAULT_RPC_TIMEOUT_SECONDS, RpcClient};
+use crate::tx_converter::tx_to_mock_tx;
+use crate::type_id::is_type_id_group;
+use crate::vefier_context::VerifierGroupContext;
+use ncp_types::ScriptGroupTraces;
+
+pub use crate::cli::HostArgs;
+pub use crate::config::HostConfig;
+
+/// The ELF binary for the guest program (built by build.rs)
+const GUEST_ELF: &[u8] = include_bytes!(
+    "../../guest/target/elf-compilation/riscv32im-succinct-zkvm-elf/release/ckb-guest"
+);
+
+// const TYPE_ID_ELF: &[u8] = include_bytes!("../type-id");
+pub struct HostExecutor {
+    rpc_client: RpcClient,
+    network: String,
+    report_path: Option<PathBuf>,
+    /// Generate SP1 proof. If false, only executes the guest program.
+    proof: bool,
+}
+
+impl HostExecutor {
+    pub fn new(config: HostConfig) -> Result<Self> {
+        let rpc_client = RpcClient::new(config.rpc_url.as_str(), DEFAULT_RPC_TIMEOUT_SECONDS)
+            .map_err(|e| HostError::RpcClientCreation(e.to_string()))?;
+
+        Ok(Self {
+            rpc_client,
+            network: config.network,
+            report_path: config.report_path,
+            proof: config.proof,
+        })
+    }
+
+    pub fn run(&self, tx_hash: &str) -> Result<()> {
+        let tx_hash =
+            if tx_hash.starts_with("0x") { tx_hash.to_string() } else { format!("0x{}", tx_hash) };
+
+        let transaction = self
+            .rpc_client
+            .get_transaction(&tx_hash)
+            .exec(&self.rpc_client)
+            .map_err(|e| HostError::TransactionFetch(e.to_string()))?;
+
+        // Cellbase transactions (first tx in a block) have no scripts to verify.
+        // They don't have real input cells - just a null OutPoint placeholder, and point to 0x0...0 transactions
+        // Output scripts are verified when those cells are spent, not when created.
+        if transaction.is_cellbase() {
+            println!("Transaction is a cellbase (miner reward) - no scripts to verify");
+            println!(
+                "Cellbase transactions are validated by block-level rules, not script execution."
+            );
+            return Ok(());
+        }
+
+        let mock_transaction = tx_to_mock_tx(&self.rpc_client, &transaction)
+            .map_err(|e| HostError::MockTransactionConversion(e.to_string()))?;
+        let raw_transaction = transaction.raw();
+
+        // Inject Type ID ELF if the transaction uses Type ID scripts.
+        // Type ID is a built-in CKB script with no on-chain binary, so we provide one.
+        // We will also need to override the code_hash of the Type ID script
+        // because we will never be able to match the magic constant TYPE_ID_CODE_HASH
+        // inject_type_id_if_needed(&mut mock_transaction);
+
+        let (verifier_base, groups) = VerifierGroupContext::from_mock_transaction_with_groups(
+            &mock_transaction,
+            ScriptVersion::V2,
+        )   
+        .map_err(|e| HostError::VerifierContextCreation(e.to_string()))?;
+
+        let script_traces = self.accumulate_traces(&verifier_base, &groups)?;
+
+        // Call the SP1 guest with the collected traces
+        self.execute(&tx_hash, &raw_transaction, script_traces)
+    }
+
+    fn accumulate_traces(
+        &self,
+        verifier_base: &VerifierGroupContext,
+        groups: &[(ScriptGroupType, Byte32, ScriptGroup, ScriptVersion)],
+    ) -> Result<Vec<ScriptGroupTraces>> {
+        let mut script_traces: Vec<ScriptGroupTraces> = Vec::with_capacity(groups.len());
+        let mut collector_results: Vec<CollectorResult<(BinaryLocator, Syscalls)>> =
+            Vec::with_capacity(groups.len());
+
+        for (script_group_type, script_hash, group, script_version) in groups {
+            // Skip Type ID scripts and perform a simple constraint check
+            // TODO: we will need to perform a simple constraint check here
+            if is_type_id_group(group) {
+                println!(
+                    "Skipping Type ID script {:?} hash={:x} (built-in, no binary)",
+                    script_group_type, script_hash
+                );
+                continue;
+            }
+
+            // Collect syscalls for all VMs (root + children)
+            let syscalls_collector_result: CollectorResult<(BinaryLocator, Syscalls)> =
+                collect_vm_syscalls_for_group(verifier_base, group);
+
+            // VM count from syscall collector (includes root VM + all children)
+            let vm_count = syscalls_collector_result.traces.len();
+
+            println!(
+                "Script {:?} hash={:x} - Total VM instances: {}",
+                script_group_type, script_hash, vm_count
+            );
+
+            // Print spawn tree if child VMs exist (spawn was called)
+            if vm_count > 1 {
+                println!("  -> Child VMs detected (spawn was called)");
+                for key in syscalls_collector_result.traces.keys() {
+                    println!("    VM id={}, generation={}", key.vm_id, key.generation_id);
+                }
+                // Run VmCreateCollector to get the spawn tree structure
+                // let (vm_creation_result, _) = count_vm_instances_for_group(verifier_base, group);
+                // print_vm_tree(&vm_creation_result);
+            }
+
+            // O(1) ELF lookup using pre-built map
+            let machine_program_elf = verifier_base
+                .get_program_elf(&group.script)
+                .map_err(|_| HostError::ProgramElfNotFound)?;
+
+            let machine_collector_key = CollectorKey { vm_id: 0, generation_id: 0 };
+            let machine_trace_data =
+                match syscalls_collector_result.traces.get(&machine_collector_key) {
+                    Some(data) => {
+                        let vec: Vec<u8> = data.1.clone().into();
+                        Bytes::from(vec)
+                    }
+                    None => Bytes::new(),
+                };
+            script_traces.push(ScriptGroupTraces {
+                script_version: *script_version,
+                script_group_type: *script_group_type,
+                script_hash: script_hash.clone(),
+                code_hash: group.script.code_hash(),
+                machine_trace_data,
+                machine_program_elf,
+            });
+            collector_results.push(syscalls_collector_result);
+        }
+
+        for (i, (st, result)) in script_traces.iter().zip(collector_results.iter()).enumerate() {
+            let root_key = CollectorKey { vm_id: 0, generation_id: 0 };
+            let root_trace = result.traces.get(&root_key);
+            println!(
+                "script {}: version={:?} type={:?} hash={:x} exit_code={} ckb_cycles={} root_trace_present={} total_vms={}",
+                i,
+                st.script_version,
+                st.script_group_type,
+                st.script_hash,
+                result.exit_code,
+                result.cycles,
+                root_trace.is_some(),
+                result.traces.len(),
+            );
+        }
+
+        Ok(script_traces)
+    }
+
+    /// Execute SP1 guest with the collected traces.
+    ///
+    /// **SP1 public vs private:**
+    /// - **Private input**: Whatever we write to `stdin` (here: full `TransactionProofContext`).
+    ///   The verifier never sees this; the proof only attests "guest was run with some input."
+    /// - **Public output**: Whatever the guest passes to `commit_slice()` (the serialized
+    ///   `GuestOutput`). Only that is revealed to the verifier.
+    fn execute(
+        &self,
+        tx_hash: &str,
+        raw_tx: &RawTransaction,
+        script_traces: Vec<ScriptGroupTraces>,
+    ) -> Result<()> {
+        let raw_encoded_tx: Vec<u8> = raw_tx.as_slice().to_vec();
+        let traces_count = script_traces.len(); // Save before move
+
+        // Build TransactionProofContext and serialize (PRIVATE — sent to guest via stdin)
+        // TransactionProofContext is the private input to the zkVM (prover sees it, verifier does not)
+        let proof_context =
+            TransactionProofContext { transaction: raw_encoded_tx, vm_traces: script_traces };
+
+        let input_bytes = proof_context.to_raw_bytes()?;
+        let input_bytes_len = input_bytes.len();
+        println!("\nSerialized input size: {} bytes", input_bytes_len);
+
+        // stdin = private input to the zkVM (prover sees it, verifier does not)
+        let mut stdin = SP1Stdin::new();
+        stdin.write_vec(input_bytes);
+
+        if self.proof {
+            // Use CudaProver for GPU-accelerated proof generation
+            println!("Generating SP1 proof with CudaProver...");
+            let client = ProverClient::builder().cuda().build();
+            let (pk, vk) = client.setup(GUEST_ELF);
+            let (proof, duration) = time_it! {
+                client.prove(&pk, &stdin).run()
+                    .map_err(|e| HostError::Sp1Execution(e.to_string()))?
+            };
+            println!("SP1 proof generation took: {:?}", duration);
+
+            // Verify the proof
+            println!("Verifying proof...");
+            client
+                .verify(&proof, &vk)
+                .map_err(|e| HostError::Sp1Execution(format!("Proof verification failed: {}", e)))?;
+            println!("Proof verified successfully!");
+
+            // Deserialize and print output from proof's public values
+            let guest_output: GuestOutput =
+                rkyv::from_bytes::<GuestOutput, rkyv::rancor::Error>(proof.public_values.as_slice())
+                    .map_err(|_| HostError::GuestOutputDeserialization)?;
+
+            let committed_tx_hash_hex = hex::encode(guest_output.transaction_hash);
+            println!("Committed tx hash: {:?}", committed_tx_hash_hex);
+        } else {
+            // Use ProverClient from environment for execution only (no proof generation)
+            let client = ProverClient::from_env();
+            println!("Executing guest program...");
+            let ((output, report), duration) = time_it! {
+                client.execute(GUEST_ELF, &stdin).run()
+                    .map_err(|e| HostError::Sp1Execution(e.to_string()))?
+            };
+            println!("SP1 execution took: {:?}", duration);
+            println!("Report:\n{:#?}", report);
+
+            // Deserialize and print output
+            let guest_output: GuestOutput =
+                rkyv::from_bytes::<GuestOutput, rkyv::rancor::Error>(output.as_slice())
+                    .map_err(|_| HostError::GuestOutputDeserialization)?;
+
+            let committed_tx_hash_hex = hex::encode(guest_output.transaction_hash);
+            println!("Committed tx hash: {:?}", committed_tx_hash_hex);
+
+            // Append one row to the report CSV if report_path is set (same pattern as RSP)
+            if let Some(ref path) = self.report_path {
+                let persister = PersistExecutionReport::new(path.clone());
+                persister
+                    .write_record(
+                        &self.network,
+                        tx_hash,
+                        &committed_tx_hash_hex,
+                        &report,
+                        traces_count,
+                        input_bytes_len,
+                        duration,
+                    )
+                    .map_err(|e| HostError::ReportWrite(e.to_string()))?;
+            }
+        }
+
+        Ok(())
+    }
+}

@@ -1,0 +1,42 @@
+[workspace]
+members = ["bin/host", "crates/types", "crates/ncp-dto"]
+exclude = []
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/LimeChain/ncp"
+homepage = "https://github.com/LimeChain/ncp"
+exclude = ["**/target"]
+version = "0.0.1"
+
+[workspace.dependencies]
+reqwest = "0.13.1"
+serde_json = "1.0.94"
+serde = { version = "1.0.149", default-features = false, features = ["derive"] }
+
+# workspace
+ncp-types = { path = "./crates/types" }
+ncp-dto = { path = "./crates/ncp-dto" }
+ckb-vm-fuzzing-utils = "1.0.0"
+protobuf-ckb-syscalls = "1.0.0"
+ckb-vm = "0.24.14"
+
+# rkyv for zero-copy serialization to guest
+rkyv = "0.8.14"
+
+# ckb
+ckb-types = "1.0.2"
+ckb-jsonrpc-types = "1.0.2"
+ckb-vm-syscall-tracer = "1.0.0"
+
+[workspace.lints]
+rust.unreachable_pub = "warn"
+rust.unused_must_use = "deny"
+rust.rust_2018_idioms = { level = "deny", priority = -1 }
+rustdoc.all = "warn"
+
+[patch.crates-io]
+ckb-vm = { path = "../forks/ckb-vm" }
+protobuf-ckb-syscalls = { path = "../forks/ckb-vm-contrib/protobuf-ckb-syscalls" }
+ckb-vm-fuzzing-utils = { path = "../forks/ckb-vm-contrib/ckb-vm-fuzzing-utils" }

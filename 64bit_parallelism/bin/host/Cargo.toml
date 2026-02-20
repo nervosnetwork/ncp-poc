@@ -1,0 +1,49 @@
+[package]
+name = "ckb-host"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true, features = ["blocking", "json"] }
+csv = "1.3"
+hex = "0.4"
+anyhow = "1"
+bincode = "1.3"
+
+tokio = { workspace = true }
+rkyv = { workspace = true }
+
+# sp1 - hypercube
+sp1-sdk = { workspace = true }
+sp1-core-executor = { workspace = true }
+strum = { version = "0.27", features = ["derive"] }
+
+# parallelism
+futures = "0.3.31"
+
+# ncp-dto
+ncp-dto = { workspace = true }
+
+# workspace
+ncp-types = { workspace = true }
+ckb-types = { workspace = true }
+ckb-jsonrpc-types = { workspace = true }
+ckb-vm-syscall-tracer = { workspace = true }
+ckb-script = "1.0.2"
+ckb-mock-tx-types = "1.0.0"
+ckb-chain-spec = "1.0.2"
+ckb-hash = "1.0.1"
+clap = "4.5.56"
+ckb-vm = { workspace = true }
+ckb-vm-fuzzing-utils = { workspace = true }
+protobuf-ckb-syscalls = { workspace = true }
+num_cpus = { workspace = true }
+
+
+[build-dependencies]
+sp1-build = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1.49.0", features = ["test-util", "rt-multi-thread", "macros"] }

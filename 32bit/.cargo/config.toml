@@ -1,0 +1,3 @@
+[alias]
+# Execute the SP1 proof generation for a transaction
+sp1-execute = "run --release --bin ckb-host --"

@@ -1,0 +1,49 @@
+[workspace]
+members = ["bin/host", "crates/types", "crates/ncp-dto"]
+exclude = []
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/LimeChain/ncp"
+homepage = "https://github.com/LimeChain/ncp"
+exclude = ["**/target"]
+version = "0.0.1"
+
+[workspace.dependencies]
+reqwest = "0.13.1"
+serde_json = "1.0.94"
+serde = { version = "1.0.149", default-features = false, features = ["derive"] }
+
+# workspace
+ncp-types = { path = "./crates/types" }
+ncp-dto = { path = "./crates/ncp-dto" }
+ckb-vm-fuzzing-utils = "1.0.0"
+protobuf-ckb-syscalls = "1.0.0"
+
+# rkyv for zero-copy serialization to guest
+rkyv = "0.8.14"
+
+# ckb
+ckb-types = "1.0.2"
+ckb-jsonrpc-types = "1.0.2"
+ckb-vm-syscall-tracer = "1.0.0"
+
+# sp1 - 6.0.0
+sp1-sdk = "6.0.0"
+sp1-core-executor = "6.0.0"
+sp1-build = "6.0.0"
+# sp1 - 6.0.0-beta.1
+# sp1-sdk = { git = "https://github.com/LimeChain/sp1", branch = "hypercube" }
+# sp1-core-executor = { git = "https://github.com/LimeChain/sp1", branch = "hypercube" }
+# sp1-build = { git = "https://github.com/LimeChain/sp1", branch = "hypercube" }
+
+[workspace.lints]
+rust.unreachable_pub = "warn"
+rust.unused_must_use = "deny"
+rust.rust_2018_idioms = { level = "deny", priority = -1 }
+rustdoc.all = "warn"
+
+[patch.crates-io]
+protobuf-ckb-syscalls = { path = "../forks/ckb-vm-contrib/protobuf-ckb-syscalls" }
+ckb-vm-fuzzing-utils = { path = "../forks/ckb-vm-contrib/ckb-vm-fuzzing-utils" }

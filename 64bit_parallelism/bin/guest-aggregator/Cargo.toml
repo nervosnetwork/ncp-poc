@@ -1,0 +1,26 @@
+[package]
+name = "ckb-guest-aggregator"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+# rkyv for zero-copy serialization to guest
+rkyv = "0.8.14"
+thiserror = "2.0.12"
+sha2 = "0.10.8"
+
+# primitives
+ncp-dto = { path = "../../crates/ncp-dto" }
+
+# sp1 - verify feature required for proof aggregation
+sp1-zkvm = { version = "6.0.0", features = ["verify"] }
+# sp1-zkvm = { version = "5.2.4", features = ["verify"] }
+
+[profile.release]
+# TODO: lto=true may expose to LLVM optimization bugs more often. `false` option is still performant and have the lowest risk of LLVM bugs.
+# Default opt-level=3 is fast enough, no need to override
+lto = "thin" 
+codegen-units = 1 
+panic = "abort"
