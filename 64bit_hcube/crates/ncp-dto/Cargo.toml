@@ -1,0 +1,14 @@
+[package]
+name = "ncp-dto"
+edition.workspace = true
+repository.workspace = true
+homepage.workspace = true
+exclude.workspace = true
+version.workspace = true
+
+[dependencies]
+# rkyv for zero-copy serialization to guest
+rkyv = { workspace = true }
+
+[lints]
+workspace = true
