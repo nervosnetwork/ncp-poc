@@ -94,7 +94,7 @@ impl HostExecutor {
         let (verifier_base, groups) = VerifierGroupContext::from_mock_transaction_with_groups(
             &mock_transaction,
             ScriptVersion::V2,
-        )   
+        )
         .map_err(|e| HostError::VerifierContextCreation(e.to_string()))?;
 
         let script_traces = self.accumulate_traces(&verifier_base, &groups)?;
@@ -114,7 +114,7 @@ impl HostExecutor {
 
         for (script_group_type, script_hash, group, script_version) in groups {
             // Skip Type ID scripts and perform a simple constraint check
-            // TODO: we will need to perform a simple constraint check here
+            // TODO: we will need to perform a simple constraint check here in next phase
             if is_type_id_group(group) {
                 println!(
                     "Skipping Type ID script {:?} hash={:x} (built-in, no binary)",
@@ -123,11 +123,11 @@ impl HostExecutor {
                 continue;
             }
 
-            // Collect syscalls for all VMs (root + children)
+            // collect syscalls for all VMs (root + children)
             let syscalls_collector_result: CollectorResult<(BinaryLocator, Syscalls)> =
                 collect_vm_syscalls_for_group(verifier_base, group);
 
-            // VM count from syscall collector (includes root VM + all children)
+            // the VM count (including child process VMs)
             let vm_count = syscalls_collector_result.traces.len();
 
             println!(
@@ -135,7 +135,6 @@ impl HostExecutor {
                 script_group_type, script_hash, vm_count
             );
 
-            // Print spawn tree if child VMs exist (spawn was called)
             if vm_count > 1 {
                 println!("  -> Child VMs detected (spawn was called)");
                 for key in syscalls_collector_result.traces.keys() {
@@ -146,7 +145,7 @@ impl HostExecutor {
                 // print_vm_tree(&vm_creation_result);
             }
 
-            // O(1) ELF lookup using pre-built map
+            // an ugly but efficient O(1) ELF lookup using pre-built map
             let machine_program_elf = verifier_base
                 .get_program_elf(&group.script)
                 .map_err(|_| HostError::ProgramElfNotFound)?;
@@ -230,22 +229,21 @@ impl HostExecutor {
             };
             println!("SP1 proof generation took: {:?}", duration);
 
-            // Verify the proof
             println!("Verifying proof...");
-            client
-                .verify(&proof, &vk)
-                .map_err(|e| HostError::Sp1Execution(format!("Proof verification failed: {}", e)))?;
+            client.verify(&proof, &vk).map_err(|e| {
+                HostError::Sp1Execution(format!("Proof verification failed: {}", e))
+            })?;
             println!("Proof verified successfully!");
 
-            // Deserialize and print output from proof's public values
-            let guest_output: GuestOutput =
-                rkyv::from_bytes::<GuestOutput, rkyv::rancor::Error>(proof.public_values.as_slice())
-                    .map_err(|_| HostError::GuestOutputDeserialization)?;
+            let guest_output: GuestOutput = rkyv::from_bytes::<GuestOutput, rkyv::rancor::Error>(
+                proof.public_values.as_slice(),
+            )
+            .map_err(|_| HostError::GuestOutputDeserialization)?;
 
             let committed_tx_hash_hex = hex::encode(guest_output.transaction_hash);
             println!("Committed tx hash: {:?}", committed_tx_hash_hex);
         } else {
-            // Use ProverClient from environment for execution only (no proof generation)
+            // if proof is not enabled, just execute the guest program
             let client = ProverClient::from_env();
             println!("Executing guest program...");
             let ((output, report), duration) = time_it! {
@@ -255,7 +253,6 @@ impl HostExecutor {
             println!("SP1 execution took: {:?}", duration);
             println!("Report:\n{:#?}", report);
 
-            // Deserialize and print output
             let guest_output: GuestOutput =
                 rkyv::from_bytes::<GuestOutput, rkyv::rancor::Error>(output.as_slice())
                     .map_err(|_| HostError::GuestOutputDeserialization)?;
@@ -263,7 +260,7 @@ impl HostExecutor {
             let committed_tx_hash_hex = hex::encode(guest_output.transaction_hash);
             println!("Committed tx hash: {:?}", committed_tx_hash_hex);
 
-            // Append one row to the report CSV if report_path is set (same pattern as RSP)
+            // append one row to the report CSV if report_path is set
             if let Some(ref path) = self.report_path {
                 let persister = PersistExecutionReport::new(path.clone());
                 persister

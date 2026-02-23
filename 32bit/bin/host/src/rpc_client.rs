@@ -151,7 +151,6 @@ fn decode_cell_by_out_point(
     let tws: TransactionWithStatusResponse =
         serde_json::from_value(body.result.ok_or("RPC returned null (transaction not found)")?)?;
 
-    // Extract the block hash from tx_status (needed for DAO transaction replay)
     let block_hash: Option<Byte32> = tws.tx_status.block_hash.map(|h| h.pack());
 
     let tx_view =
@@ -343,6 +342,7 @@ impl RpcClient {
     ///
     /// RPC returns [Option<ResponseFormat<HeaderView>>] (null if not found; format is JSON or hex).
     /// We require JSON format (verbosity 0x1) and convert to [HeaderView] (core).
+    /// Verbosity 2 is not available for this RPC method.
     ///
     /// * `block_hash` - Block hash as 0x-prefixed hex string
     pub fn get_header(&self, block_hash: &str) -> RpcCall<HeaderView> {
@@ -394,8 +394,6 @@ impl RpcClient {
     ///
     /// RPC returns [Option<BlockResponse>] (null if not found; format is JSON or hex).
     /// We require JSON format (verbosity 2) and convert to [(BlockView, Vec<Cycle>)] .
-    /// Many public RPC nodes do not return cycles even when `with_cycles` is true; the response
-    /// comes back as `BlockResponse::Regular`, so the decoded cycles list is empty.
     ///
     /// * `block_number` - Block number (sent as 0x-prefixed hex to the RPC)
     /// * `with_cycles` - Whether to request cycles (actual cycles only if the node returns them)

@@ -1,7 +1,4 @@
-//! Worker Protocol - Type-safe message passing between host and GPU workers.
-//!
-//! Uses serde + bincode for serialization with a simple length-prefixed wire format:
-//! `[length: 4 bytes LE][payload: N bytes]`
+// Worker Protocol - Type-safe message passing between host and GPU workers.
 
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -10,20 +7,15 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// Messages sent from the host to workers
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum HostMessage {
-    /// Task with serialized trace data and whether to generate proof
     Task { payload: Vec<u8>, generate_proof: bool },
-    /// Request graceful shutdown
     Shutdown,
 }
 
 /// Messages sent from workers back to the host
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WorkerMessage {
-    /// Worker is initialized and ready for tasks
     Ready,
-    /// Proof completed successfully (serialized SP1ProofWithPublicValues)
     Success(Vec<u8>),
-    /// Proving failed with error message
     Error(String),
 }
 
@@ -49,8 +41,6 @@ pub fn read_message<R: Read, T: for<'de> Deserialize<'de>>(reader: &mut R) -> io
 
     bincode::deserialize(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
-
-// ============== Async I/O (for host) ==============
 
 /// Write a message to an async writer
 pub async fn write_message_async<W: AsyncWrite + Unpin, T: Serialize>(

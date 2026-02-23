@@ -127,9 +127,8 @@ fn print_vm_tree_recursive(
     })?);
     println!("{}", line);
 
-    // Get children, if any
+    // get children, if any
     if let Some(children) = tree.get(&ckey) {
-        // Update prefix for children
         let new_prefix = if prefix.is_empty() {
             "".to_string()
         } else if is_last {
@@ -137,7 +136,7 @@ fn print_vm_tree_recursive(
         } else {
             format!("{}│   ", prefix.trim_end_matches("├── ").trim_end_matches("└── "))
         };
-        // Print each child
+
         for (i, child) in children.iter().enumerate() {
             let is_last_child = i == children.len() - 1;
             let child_prefix = if is_last_child {

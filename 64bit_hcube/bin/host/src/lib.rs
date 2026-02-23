@@ -36,18 +36,16 @@ use ncp_types::ScriptGroupTraces;
 pub use crate::cli::HostArgs;
 pub use crate::config::{HostConfig, ProofMode};
 
-/// The ELF binary for the guest program (built by build.rs)
+/// The ELF binary for the guest program
 const GUEST_ELF: Elf = include_elf!("ckb-guest");
 
-/// Default timeout for cluster proving (6 hours).
+/// Default timeout for cluster proving
 const DEFAULT_CLUSTER_TIMEOUT_HOURS: u64 = 6;
 
-// const TYPE_ID_ELF: &[u8] = include_bytes!("../type-id");
 pub struct HostExecutor {
     rpc_client: RpcClient,
     network: String,
     report_path: Option<PathBuf>,
-    /// Proof generation mode: execute only, CUDA, or cluster.
     proof_mode: ProofMode,
 }
 
@@ -128,11 +126,11 @@ impl HostExecutor {
                 continue;
             }
 
-            // Collect syscalls for all VMs (root + children)
+            // collect syscalls for all VMs (root + children)
             let syscalls_collector_result: CollectorResult<(BinaryLocator, Syscalls)> =
                 collect_vm_syscalls_for_group(verifier_base, group);
 
-            // VM count from syscall collector (includes root VM + all children)
+            // the VM count (including child process VMs)
             let vm_count = syscalls_collector_result.traces.len();
 
             println!(
@@ -140,7 +138,6 @@ impl HostExecutor {
                 script_group_type, script_hash, vm_count
             );
 
-            // Print spawn tree if child VMs exist (spawn was called)
             if vm_count > 1 {
                 println!("  -> Child VMs detected (spawn was called)");
                 for key in syscalls_collector_result.traces.keys() {
@@ -151,7 +148,7 @@ impl HostExecutor {
                 // print_vm_tree(&vm_creation_result);
             }
 
-            // O(1) ELF lookup using pre-built map
+            // an ugly but efficient O(1) ELF lookup using pre-built map
             let machine_program_elf = verifier_base
                 .get_program_elf(&group.script)
                 .map_err(|_| HostError::ProgramElfNotFound)?;
@@ -316,18 +313,15 @@ impl HostExecutor {
             duration,
         )?;
 
-        // Now submit to the cluster for proof generation
         println!("\nSubmitting proof to cluster: {}", cluster_url);
         let cluster_prover = ClusterProver::new(cluster_url.to_string());
 
-        // Default proof mode for cluster (can be overridden via env var)
         let proof_mode_str =
             std::env::var("CLUSTER_PROOF_MODE").unwrap_or_else(|_| "core".to_string());
         let timeout = Duration::from_secs(DEFAULT_CLUSTER_TIMEOUT_HOURS * 3600);
 
-        // Get the ELF bytes for cluster submission (Elf derefs to &[u8])
         let cluster_result =
-            cluster_prover.prove(&*GUEST_ELF, &stdin, &proof_mode_str, timeout).await;
+            cluster_prover.prove(&GUEST_ELF, &stdin, &proof_mode_str, timeout).await;
 
         match cluster_result {
             Ok(proof) => {

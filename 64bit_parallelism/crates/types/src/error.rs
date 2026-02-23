@@ -1,7 +1,5 @@
 use derive_more::{Display, From};
 
-// Use this Result type throughout the SP1 project instead of the standard library's Result.
-// This ensures all errors are handled as Sp1Error.
 pub type Result<T> = core::result::Result<T, HostError>;
 
 #[derive(Debug, Display, From)]

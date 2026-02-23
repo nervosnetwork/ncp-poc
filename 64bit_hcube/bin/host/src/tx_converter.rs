@@ -32,13 +32,13 @@ pub fn tx_to_mock_tx(rpc_client: &RpcClient, tx: &Transaction) -> Result<MockTra
         println!("Transaction is a cellbase (miner reward) - skipping input resolution");
     }
 
-    // Batch 1: all input cells (unless cellbase) + all main cell_dep cells
+    // get  all input cells (unless cellbase) + all main cell_dep cells
     let n_inputs = if is_cellbase { 0 } else { view.inputs().len() };
     let n_cell_deps = view.cell_deps().len();
     let mut cell_calls: Vec<
         RpcCall<(ckb_types::packed::CellOutput, Bytes, Option<ckb_types::packed::Byte32>)>,
     > = Vec::with_capacity(n_inputs + n_cell_deps);
-    // Skip resolving inputs for cellbase transactions
+    // no need to resolve inputs for cellbase transactions
     if !is_cellbase {
         for input in view.inputs().into_iter() {
             cell_calls.push(rpc_client.get_cell_by_out_point(&input.previous_output()));
@@ -52,8 +52,8 @@ pub fn tx_to_mock_tx(rpc_client: &RpcClient, tx: &Transaction) -> Result<MockTra
         .exec_batch(cell_calls)
         .map_err(|e| HostError::CellResolutionError(format!("Failed to resolve cells: {}", e)))?;
 
-    // Build inputs from first n_inputs results (empty for cellbase)
-    // Include the block_hash where the input cell was created (needed for DAO transaction replay)
+    // build inputs from first n_inputs results (empty for cellbase)
+    // DAO transactions need the block_hash where the input cell was created
     if !is_cellbase {
         for (i, input) in view.inputs().into_iter().enumerate() {
             let (output, data, block_hash) = &cell_results[i];
@@ -114,6 +114,7 @@ pub fn tx_to_mock_tx(rpc_client: &RpcClient, tx: &Transaction) -> Result<MockTra
                 header: block_hash.clone(),
             });
             // Then add sub-cells AFTER the DepGroup container
+            // If we flip this, we get a bug
             if cell_dep.dep_type() == DepType::DepGroup.into() {
                 for sub_op in subs {
                     let (out, dat, sub_block_hash) = &sub_results[sub_result_idx];
@@ -142,7 +143,7 @@ pub fn tx_to_mock_tx(rpc_client: &RpcClient, tx: &Transaction) -> Result<MockTra
         }
     }
 
-    // Batch: header dependencies
+    // get header dependencies
     let header_hashes: Vec<String> =
         view.header_deps_iter().map(|h| format!("0x{:x}", h)).collect();
     if !header_hashes.is_empty() {

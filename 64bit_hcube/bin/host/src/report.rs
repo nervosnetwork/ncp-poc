@@ -14,7 +14,6 @@ use sp1_core_executor::SyscallCode;
 use sp1_sdk::{ExecutionReport, SP1ProofWithPublicValues};
 use strum::IntoEnumIterator;
 
-/// Saves SP1 proof and metadata to files.
 pub struct PersistProof;
 
 impl PersistProof {

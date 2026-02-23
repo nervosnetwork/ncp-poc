@@ -68,7 +68,6 @@ impl GpuWorkerPool {
                 .stderr(Stdio::inherit()) // debugging eprint
                 .kill_on_drop(true);
 
-            // Pass mock mode as env var
             if mock {
                 cmd.env("SP1_MOCK", "1");
             }
@@ -80,7 +79,6 @@ impl GpuWorkerPool {
             let stdin = child.stdin.take().unwrap();
             let mut stdout = child.stdout.take().unwrap();
 
-            // Wait for worker to signal READY (after prover initialization)
             println!("[Pool] Waiting for worker {} to initialize prover...", i);
             let ready_msg: WorkerMessage = read_message_async(&mut stdout).await.map_err(|e| {
                 HostError::ProcessSpawnError(format!("worker {i} failed to initialize: {e}"))
@@ -96,7 +94,6 @@ impl GpuWorkerPool {
 
             println!("[Pool] Worker {} ready (PID {:?})", i, child.id());
 
-            // Stores the worker in the pool
             workers.push(Mutex::new(Worker { id: i, child, stdin, stdout }));
         }
 
@@ -133,36 +130,32 @@ impl GpuWorkerPool {
     pub async fn shutdown(&self) {
         for worker in &self.workers {
             let mut w = worker.lock().await;
-            
+
             // Try graceful shutdown first
             let _ = write_message_async(&mut w.stdin, &HostMessage::Shutdown).await;
-            
+
             // Give it a moment to exit gracefully
             tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            
+
             // Force kill the process to ensure GPU resources are released
             // This is necessary because SP1's CUDA cleanup can hang
             if let Err(e) = w.child.kill().await {
                 eprintln!("[Pool] Warning: failed to kill worker {}: {}", w.id, e);
             }
-            
+
             // Wait for the process to fully terminate
             let _ = w.child.wait().await;
         }
-        
+
         // Also kill any orphaned sp1-gpu-server processes
         // These are spawned by the CudaProver and may not be cleaned up properly
         #[cfg(unix)]
         {
-            let _ = tokio::process::Command::new("pkill")
-                .args(["-9", "sp1-gpu-server"])
-                .output()
-                .await;
+            let _ =
+                tokio::process::Command::new("pkill").args(["-9", "sp1-gpu-server"]).output().await;
         }
     }
 }
-
-// ============== Worker Communication ==============
 
 /// Send a task to worker and get result
 async fn prove_on_worker(

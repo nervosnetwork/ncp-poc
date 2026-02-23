@@ -100,17 +100,14 @@ impl HostExecutor {
         .map_err(|e| HostError::VerifierContextCreation(e.to_string()))?;
 
         // Collect traces and track timing
-        let (script_traces, _) =
-            self.accumulate_traces_internal(&verifier_base, &groups)?;
+        let (script_traces, _) = self.accumulate_traces_internal(&verifier_base, &groups)?;
 
         // Generate proofs/execute in parallel
         let script_count = script_traces.len();
         let (results, proof_generation_time) =
             self.generate_proofs_in_parallel(script_traces).await?;
 
-        // Aggregate all proofs into a single proof (only when generating proofs)
         let aggregation_time = if self.proof {
-            // Extract proofs from results (we know they're all Proof variants when self.proof is true)
             let proofs: Vec<SP1ProofWithPublicValues> = results
                 .into_iter()
                 .filter_map(|r| match r {
@@ -119,8 +116,8 @@ impl HostExecutor {
                 })
                 .collect();
 
-            // prove_aggregator returns (proof, proving_duration) - we only report the proving time
-            let (_aggregated_proof, agg_proving_time) = self.prove_aggregator(proofs, 0, self.mock).await?;
+            let (_aggregated_proof, agg_proving_time) =
+                self.prove_aggregator(proofs, 0, self.mock).await?;
             agg_proving_time
         } else {
             // Execute-only mode: just report success, no aggregation needed
@@ -130,7 +127,6 @@ impl HostExecutor {
 
         let total_time = total_start.elapsed();
 
-        // Write execution report if report_path is configured
         if let Some(ref path) = self.report_path {
             let report = TransactionReport {
                 network: self.network.clone(),
@@ -154,7 +150,6 @@ impl HostExecutor {
         &self,
         script_traces: Vec<ScriptGroupTrace>,
     ) -> Result<(Vec<WorkerResult>, Duration)> {
-        // Initialize worker pool (includes prover setup - not counted in proving time)
         println!("Initializing {} GPU worker(s)...", self.gpus);
         let init_start = Instant::now();
         let pool = GpuWorkerPool::new(self.gpus, self.mock)
@@ -162,15 +157,12 @@ impl HostExecutor {
             .map_err(|e| HostError::ProcessSpawnError(e.to_string()))?;
         println!("Worker pool initialized in {:?}", init_start.elapsed());
 
-        // Measure ONLY the actual proving/execution time
         let proof_start = Instant::now();
         let results = pool.prove_all(script_traces, self.proof).await;
         let proof_generation_time = proof_start.elapsed();
 
-        // Shutdown workers (not counted in proving time)
         pool.shutdown().await;
 
-        // Collect results
         let mut successful_results = Vec::new();
         let mut errors = Vec::new();
         for (i, result) in results.into_iter().enumerate() {

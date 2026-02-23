@@ -1,11 +1,9 @@
 use ckb_vm::{Register, SupportMachine, Syscalls};
 use ckb_vm_fuzzing_utils::SyscallCode;
 
-/// Simple syscall handler that only intercepts Exec and returns 0
 #[derive(Clone, Copy)]
 pub struct ExecOverride;
 
-// Static instance, reuse for all VM executions
 pub static EXEC_OVERRIDE: ExecOverride = ExecOverride;
 
 impl<Mac: SupportMachine> Syscalls<Mac> for ExecOverride {
@@ -22,9 +20,9 @@ impl<Mac: SupportMachine> Syscalls<Mac> for ExecOverride {
 
         if syscall_code == SyscallCode::Exec {
             machine.set_register(ckb_vm::registers::A0, Mac::REG::from_u64(0));
-            return Ok(true); // handled
+            return Ok(true);
         }
 
-        Ok(false) // not handled, try next syscall handler
+        Ok(false) 
     }
 }

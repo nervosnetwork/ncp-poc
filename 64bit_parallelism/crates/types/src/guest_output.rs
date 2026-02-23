@@ -1,5 +1,3 @@
-// GUEST OUTPUT TYPES DESERIALIZATION
-
 use rkyv::{Archive, Deserialize, Serialize};
 
 // Define GuestOutput locally for deserialization (matches guest's types.rs)

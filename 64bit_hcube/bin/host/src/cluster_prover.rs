@@ -18,13 +18,13 @@ use sp1_sdk::SP1Stdin;
 
 #[derive(Debug)]
 pub(crate) enum ClusterError {
-    /// The proof request failed (worker error, OOM, etc.)
+    /// Internal error
     ProofFailed(String),
     /// HTTP / network error communicating with the cluster.
     Http(String),
     /// The proof did not complete within the deadline.
     Timeout(Duration),
-    /// Data serialization error.
+    /// Serialization error.
     Serialization(String),
 }
 
@@ -43,36 +43,18 @@ impl std::error::Error for ClusterError {}
 
 /// A proof that was returned by the cluster.
 pub(crate) struct ClusterProof {
-    /// The unique proof ID assigned by the cluster.
     pub(crate) proof_id: String,
-    /// The raw proof bytes (format depends on the proof mode).
-    pub(crate) proof_bytes: Vec<u8>,
-    /// How long the proof took from submission to completion (client-side measurement).
+    pub(crate) proof_bytes: Vec<u8>, // raw proof bytes
     pub(crate) elapsed: Duration,
-    /// Server-reported duration in seconds (accurate timing from the cluster).
     pub(crate) server_duration_secs: Option<f64>,
 }
 
-/// HTTP client for a self-hosted sp1-cluster.
-///
-/// # Example
-///
-/// ```ignore
-/// let prover = ClusterProver::new("http://cluster-api:3000".to_string());
-/// let proof = prover.prove(elf, &stdin, "groth16", Duration::from_secs(3600)).await?;
-/// ```
 pub(crate) struct ClusterProver {
-    /// Base URL of the cluster HTTP API (e.g., `http://localhost:3000`).
-    base_url: String,
-    /// Reusable HTTP client with sensible defaults.
+    base_url: String, // base URL of the cluster HTTP API (e.g., `http://localhost:3000`).
     client: reqwest::Client,
 }
 
 impl ClusterProver {
-    /// Create a new cluster prover pointed at the given base URL.
-    ///
-    /// The URL should include the scheme and port but no trailing path,
-    /// e.g. `http://cluster-api:3000`.
     pub(crate) fn new(base_url: String) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(300)) // 5-minute timeout per HTTP request
@@ -98,16 +80,15 @@ impl ClusterProver {
     ) -> Result<ClusterProof, ClusterError> {
         let start = Instant::now();
 
-        // ── 1. Serialize SP1Stdin with bincode ──────────────────────────
-        // This must match the format workers expect: they call
-        //   download_raw → zstd decompress → bincode::deserialize::<SP1Stdin>
+        // Serialize SP1Stdin with bincode
+        // SP1 Cluster workers call download_raw → zstd decompress → bincode::deserialize::<SP1Stdin>
         let stdin_bytes = bincode::serialize(stdin).map_err(|e| {
             ClusterError::Serialization(format!("Failed to bincode-serialize SP1Stdin: {e}"))
         })?;
 
         println!("DEBUG: ELF size: {} bytes, stdin size: {} bytes", elf.len(), stdin_bytes.len());
 
-        // ── 2. Build a multipart form with ELF + stdin + mode ───────────
+        // Build a multipart form with ELF + stdin + mode
         let form = multipart::Form::new()
             .part(
                 "elf",
@@ -126,7 +107,7 @@ impl ClusterProver {
             .text("mode", mode.to_string())
             .text("timeout_secs", timeout.as_secs().to_string());
 
-        // ── 3. POST /v1/proof ───────────────────────────────────────────
+        // POST /v1/proof
         let submit_url = format!("{}/v1/proof", self.base_url);
         let response = self
             .client
@@ -154,7 +135,7 @@ impl ClusterProver {
 
         println!("Proof request submitted: {proof_id}");
 
-        // ── 4. Poll GET /v1/proof/:id until completed ───────────────────
+        // loop on GET /v1/proof/:id until completed
         let status_url = format!("{}/v1/proof/{}", self.base_url, proof_id);
         let poll_interval = Duration::from_secs(2);
 
@@ -198,7 +179,7 @@ impl ClusterProver {
             }
         }
 
-        // ── 5. GET /v1/proof/:id/result to fetch timing metadata ─────────
+        // GET /v1/proof/:id/result (timing metadata)
         let result_url = format!("{}/v1/proof/{}/result", self.base_url, proof_id);
         let response = self
             .client
@@ -220,7 +201,7 @@ impl ClusterProver {
 
         let server_duration_secs = result_resp["duration_secs"].as_f64();
 
-        // ── 6. GET /v1/proof/:id/download to fetch proof bytes ───────────
+        // GET /v1/proof/:id/download
         let download_url = format!("{}/v1/proof/{}/download", self.base_url, proof_id);
         let response = self
             .client

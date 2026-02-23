@@ -15,13 +15,6 @@ pub struct HistoricalWitness {
     pub header: Header,
     pub full_transactions: Vec<Transaction>,
 }
-
-/// One transaction has many scripts
-/// For efficiency, we can group the scripts by (script_version, script_group_type, script_hash)
-/// and collect in one collector the syscall traces for each script group
-///
-/// A collection of all traces for a script group
-/// Where a script group is (script_version, script_group_type, script_hash)
 #[derive(Clone, Debug)]
 pub struct ScriptGroupTrace {
     pub script_version: ScriptVersion,

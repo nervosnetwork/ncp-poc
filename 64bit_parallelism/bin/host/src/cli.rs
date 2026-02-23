@@ -11,16 +11,12 @@ use clap::Parser;
 #[command(name = "ckb-host")]
 #[command(about = "Fetch CKB transaction by its hash and replay it", long_about = None)]
 pub struct HostArgs {
-    /// CKB transaction hash (0x-prefixed or raw hex).
     #[arg(long, value_name = "TX_HASH")]
     pub tx_hash: Option<String>,
-    /// Network: mainnet or testnet (used to pick default RPC if --rpc-url is not set).
     #[arg(long, default_value = "mainnet", value_name = "NETWORK")]
     pub network: String,
-    /// CKB node RPC URL. Overrides the default for the chosen network if set.
     #[arg(long, value_name = "RPC_URL")]
     pub rpc_url: Option<String>,
-    /// Number of GPUs to use for parallel script proof generation (default: 1).
     #[arg(
         long,
         value_name = "GPUS",
@@ -28,13 +24,10 @@ pub struct HostArgs {
         help = "Number of GPUs for parallel script proof generation"
     )]
     pub gpus: usize,
-    /// Enable script proof generation.
     #[arg(long, help = "Enable script proof generation")]
     pub proof: bool,
-    /// Use mock prover for testing without CUDA/GPU.
     #[arg(long, help = "Use mock prover (no GPU required, for testing)")]
     pub mock: bool,
-    /// Path to CSV file to append execution report (one row per run). Created if missing.
     #[arg(long, default_value = "report.csv")]
     pub report_path: PathBuf,
 }

@@ -11,16 +11,12 @@ use clap::Parser;
 #[command(name = "ckb-host")]
 #[command(about = "Fetch CKB transaction by its hash and replay it", long_about = None)]
 pub struct HostArgs {
-    /// CKB transaction hash (0x-prefixed or raw hex).
     #[arg(long, value_name = "TX_HASH")]
     pub tx_hash: Option<String>,
-    /// Network: mainnet or testnet (used to pick default RPC if --rpc-url is not set).
     #[arg(long, default_value = "mainnet", value_name = "NETWORK")]
     pub network: String,
-    /// CKB node RPC URL. Overrides the default for the chosen network if set.
     #[arg(long, value_name = "RPC_URL")]
     pub rpc_url: Option<String>,
-    /// Path to CSV file to append execution report (one row per run). Created if missing.
     #[arg(long, default_value = "report.csv")]
     pub report_path: PathBuf,
     /// Generate SP1 proof. Values: "cuda" for local GPU proving, or a cluster URL
@@ -52,10 +48,6 @@ impl HostArgs {
         }
     }
 
-    /// Parse the --proof argument into a ProofMode.
-    /// - None or missing: Execute only, no proof
-    /// - "cuda": Use local CUDA prover
-    /// - URL (starts with http:// or https://): Use cluster prover at that URL
     fn parse_proof_mode(&self) -> ProofMode {
         match &self.proof {
             None => ProofMode::ExecuteOnlyCpu,

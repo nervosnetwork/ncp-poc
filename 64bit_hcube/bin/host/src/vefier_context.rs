@@ -21,8 +21,6 @@ use ckb_types::prelude::Entity;
 use ckb_types::prelude::Pack;
 use ncp_types::error::{HostError, Result};
 
-/// Shared verifier data: one per transaction. Use with [groups_with_type] to run
-/// one collector per script group.
 #[derive(Clone)]
 pub struct VerifierGroupContext {
     pub verifier_resolve_transaction: Arc<ResolvedTransaction>,
@@ -42,7 +40,6 @@ impl VerifierGroupContext {
     /// Returns `(base, groups)` where each group is [VerifierGroupMetadata].
     ///
     /// *`epoch_for_version_selection`* is used to build [TxVerifyEnv]; use an epoch where all
-    /// script versions you need are active (e.g. post-V2) so `select_version` can return V0/V1/V2 per script.
     pub fn from_mock_transaction_with_groups(
         mock_transaction: &MockTransaction,
         epoch_for_version_selection: ScriptVersion,
