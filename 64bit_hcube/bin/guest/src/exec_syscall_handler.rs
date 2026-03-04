@@ -23,6 +23,6 @@ impl<Mac: SupportMachine> Syscalls<Mac> for ExecOverride {
             return Ok(true);
         }
 
-        Ok(false) 
+        Ok(false)
     }
 }

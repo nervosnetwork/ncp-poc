@@ -12,4 +12,6 @@ pub enum GuestError {
     UnsupportedScriptVersion(u8),
     #[error("Failed to serialize guest output")]
     OutputSerializationError,
+    #[error("Invalid ELF magic bytes")]
+    InvalidElfMagic,
 }

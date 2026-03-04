@@ -8,6 +8,7 @@ mod executor;
 use error::GuestError;
 use executor::VmExecutor;
 use ncp_dto::{GuestOutput, TransactionProofContext};
+use ckb_vm::Bytes;
 
 fn main() {
     if let Err(e) = run() {
@@ -20,14 +21,16 @@ fn run() -> Result<(), GuestError> {
 
     let input_bytes: Vec<u8> = sp1_zkvm::io::read_vec();
 
-    let tx_context: TransactionProofContext =
+    let mut tx_context: TransactionProofContext =
         rkyv::from_bytes::<_, rkyv::rancor::Error>(&input_bytes)
             .map_err(|_| GuestError::InputDeserializationError)?;
 
-    tx_context.vm_traces.iter().try_for_each(|trace| {
+    tx_context.vm_traces.into_iter().try_for_each(|trace| {
         VmExecutor::new(
-            &trace.machine_trace_data,
-            &tx_context.machine_program_elfs[trace.machine_program_elf_index as usize],
+            Bytes::from(trace.machine_trace_data),
+            Bytes::from(std::mem::take(
+                &mut tx_context.machine_program_elfs[trace.machine_program_elf_index as usize],
+            )),
             trace.script_version,
         )
         .execute()
