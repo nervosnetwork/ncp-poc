@@ -1,6 +1,10 @@
 //! Thin HTTP client for submitting proofs to a self-hosted sp1-cluster.
 //!
-//! This module has **zero** compile-time dependency on sp1-cluster crates.
+//! This module has no compile-time dependency on sp1-cluster crates.
+//! To make the project work, we had to make patches in ckb-vm and ckb-vm-contrib and have our project compile them from source. For sp1-cluster, this is not the case.
+//! We have patched it, but when we compile the source code for ncp, we don't have to compile sp1-cluster.
+//! This was a deliberate strategic choice in order to avoid compiling sp1-cluster in the cases where we would run a local CUDA prover.
+//!
 //! It communicates over plain HTTP with the cluster's REST API:
 //!
 //! - `POST /v1/proof`              — upload ELF + stdin, create proof request
@@ -80,15 +84,31 @@ impl ClusterProver {
     ) -> Result<ClusterProof, ClusterError> {
         let start = Instant::now();
 
-        // Serialize SP1Stdin with bincode
-        // SP1 Cluster workers call download_raw → zstd decompress → bincode::deserialize::<SP1Stdin>
+        let form = self.build_proof_form(elf, stdin, mode, timeout)?;
+        let proof_id = self.submit_proof_request(form).await?;
+        self.poll_until_completed(&proof_id, start, timeout).await?;
+        let server_duration_secs = self.fetch_proof_result(&proof_id).await?;
+        let proof_bytes = self.download_proof(&proof_id).await?;
+
+        let elapsed = start.elapsed();
+        self.log_completion(&proof_id, elapsed, server_duration_secs, proof_bytes.len());
+
+        Ok(ClusterProof { proof_id, proof_bytes, elapsed, server_duration_secs })
+    }
+
+    fn build_proof_form(
+        &self,
+        elf: &[u8],
+        stdin: &SP1Stdin,
+        mode: &str,
+        timeout: Duration,
+    ) -> Result<multipart::Form, ClusterError> {
         let stdin_bytes = bincode::serialize(stdin).map_err(|e| {
             ClusterError::Serialization(format!("Failed to bincode-serialize SP1Stdin: {e}"))
         })?;
 
         println!("DEBUG: ELF size: {} bytes, stdin size: {} bytes", elf.len(), stdin_bytes.len());
 
-        // Build a multipart form with ELF + stdin + mode
         let form = multipart::Form::new()
             .part(
                 "elf",
@@ -107,7 +127,10 @@ impl ClusterProver {
             .text("mode", mode.to_string())
             .text("timeout_secs", timeout.as_secs().to_string());
 
-        // POST /v1/proof
+        Ok(form)
+    }
+
+    async fn submit_proof_request(&self, form: multipart::Form) -> Result<String, ClusterError> {
         let submit_url = format!("{}/v1/proof", self.base_url);
         let response = self
             .client
@@ -134,8 +157,15 @@ impl ClusterProver {
             .to_string();
 
         println!("Proof request submitted: {proof_id}");
+        Ok(proof_id)
+    }
 
-        // loop on GET /v1/proof/:id until completed
+    async fn poll_until_completed(
+        &self,
+        proof_id: &str,
+        start: Instant,
+        timeout: Duration,
+    ) -> Result<(), ClusterError> {
         let status_url = format!("{}/v1/proof/{}", self.base_url, proof_id);
         let poll_interval = Duration::from_secs(2);
 
@@ -161,7 +191,7 @@ impl ClusterProver {
             let status = status_resp["status"].as_str().unwrap_or("unknown");
 
             match status {
-                "completed" => break,
+                "completed" => return Ok(()),
                 "pending" => continue,
                 "failed" => {
                     return Err(ClusterError::ProofFailed(format!(
@@ -178,8 +208,9 @@ impl ClusterProver {
                 }
             }
         }
+    }
 
-        // GET /v1/proof/:id/result (timing metadata)
+    async fn fetch_proof_result(&self, proof_id: &str) -> Result<Option<f64>, ClusterError> {
         let result_url = format!("{}/v1/proof/{}/result", self.base_url, proof_id);
         let response = self
             .client
@@ -199,9 +230,10 @@ impl ClusterProver {
             .await
             .map_err(|e| ClusterError::Http(format!("Failed to parse result JSON: {e}")))?;
 
-        let server_duration_secs = result_resp["duration_secs"].as_f64();
+        Ok(result_resp["duration_secs"].as_f64())
+    }
 
-        // GET /v1/proof/:id/download
+    async fn download_proof(&self, proof_id: &str) -> Result<Vec<u8>, ClusterError> {
         let download_url = format!("{}/v1/proof/{}/download", self.base_url, proof_id);
         let response = self
             .client
@@ -222,17 +254,22 @@ impl ClusterProver {
             .map_err(|e| ClusterError::Http(format!("Failed to read proof bytes: {e}")))?
             .to_vec();
 
-        let elapsed = start.elapsed();
+        Ok(proof_bytes)
+    }
 
+    fn log_completion(
+        &self,
+        proof_id: &str,
+        elapsed: Duration,
+        server_duration_secs: Option<f64>,
+        proof_size: usize,
+    ) {
         if let Some(server_secs) = server_duration_secs {
             println!(
-                "Proof {proof_id} completed: server duration {server_secs:.2}s, client elapsed {elapsed:?} ({} bytes)",
-                proof_bytes.len()
+                "Proof {proof_id} completed: server duration {server_secs:.2}s, client elapsed {elapsed:?} ({proof_size} bytes)"
             );
         } else {
-            println!("Proof {proof_id} completed in {elapsed:?} ({} bytes)", proof_bytes.len());
+            println!("Proof {proof_id} completed in {elapsed:?} ({proof_size} bytes)");
         }
-
-        Ok(ClusterProof { proof_id, proof_bytes, elapsed, server_duration_secs })
     }
 }

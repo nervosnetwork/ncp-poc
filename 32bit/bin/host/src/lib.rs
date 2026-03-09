@@ -1,5 +1,4 @@
 mod cli;
-mod collect_vm_creation;
 mod collect_vm_syscalls;
 mod config;
 mod macros;
@@ -7,6 +6,8 @@ mod report;
 mod rpc_client;
 mod tx_converter;
 mod type_id;
+#[cfg(feature = "debug-utils")]
+mod util;
 mod vefier_context;
 
 use ckb_script::{ScriptGroup, ScriptGroupType, ScriptVersion};
@@ -38,7 +39,6 @@ const GUEST_ELF: &[u8] = include_bytes!(
     "../../guest/target/elf-compilation/riscv32im-succinct-zkvm-elf/release/ckb-guest"
 );
 
-// const TYPE_ID_ELF: &[u8] = include_bytes!("../type-id");
 pub struct HostExecutor {
     rpc_client: RpcClient,
     network: String,
@@ -84,12 +84,6 @@ impl HostExecutor {
         let mock_transaction = tx_to_mock_tx(&self.rpc_client, &transaction)
             .map_err(|e| HostError::MockTransactionConversion(e.to_string()))?;
         let raw_transaction = transaction.raw();
-
-        // Inject Type ID ELF if the transaction uses Type ID scripts.
-        // Type ID is a built-in CKB script with no on-chain binary, so we provide one.
-        // We will also need to override the code_hash of the Type ID script
-        // because we will never be able to match the magic constant TYPE_ID_CODE_HASH
-        // inject_type_id_if_needed(&mut mock_transaction);
 
         let (verifier_base, groups) = VerifierGroupContext::from_mock_transaction_with_groups(
             &mock_transaction,

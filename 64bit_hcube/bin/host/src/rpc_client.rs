@@ -46,6 +46,17 @@ struct JsonRpcRequest {
     pub output_index: Option<u32>,
 }
 
+impl JsonRpcRequest {
+    fn new(method: &'static str, params: Vec<serde_json::Value>, id: u64) -> Self {
+        Self { jsonrpc: "2.0", method, params, id, output_index: None }
+    }
+
+    fn with_output_index(mut self, index: u32) -> Self {
+        self.output_index = Some(index);
+        self
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: DeserializeOwned"))]
 struct JsonRpcResponse<T> {
@@ -182,26 +193,6 @@ impl<T> RpcCall<T> {
     }
 }
 
-/// Extract (CellOutput, Bytes) for the given out_point from a transaction (the creating tx).
-#[allow(dead_code)]
-pub fn cell_from_tx(
-    tx: &Transaction,
-    out_point: &PackedOutPoint,
-) -> Result<(CellOutput, Bytes), Box<dyn std::error::Error + Send + Sync>> {
-    let tx_hash_hex = format!("0x{:x}", out_point.tx_hash());
-    let raw = tx.raw();
-    let index = ckb_types::prelude::Unpack::<u32>::unpack(&out_point.index()) as usize;
-    let output =
-        raw.outputs().into_iter().nth(index).ok_or_else(|| {
-            format!("output index {} out of bounds for tx {}", index, tx_hash_hex)
-        })?;
-    let data =
-        raw.outputs_data().get(index).map(|b| Bytes::from(b.raw_data().to_vec())).ok_or_else(
-            || format!("outputs_data index {} out of bounds for tx {}", index, tx_hash_hex),
-        )?;
-    Ok((output, data))
-}
-
 pub struct RpcClient {
     client: Client,
     rpc_url: String,
@@ -265,6 +256,29 @@ impl RpcClient {
         Ok(out)
     }
 
+    fn rpc_call<T>(
+        &self,
+        method: &'static str,
+        params: Vec<serde_json::Value>,
+        decode: fn(JsonRpcResponse<serde_json::Value>, Option<u32>) -> RpcCallResult<T>,
+    ) -> RpcCall<T> {
+        RpcCall { request: JsonRpcRequest::new(method, params, self.next_request_id()), decode }
+    }
+
+    fn rpc_call_with_output_index<T>(
+        &self,
+        method: &'static str,
+        params: Vec<serde_json::Value>,
+        output_index: u32,
+        decode: fn(JsonRpcResponse<serde_json::Value>, Option<u32>) -> RpcCallResult<T>,
+    ) -> RpcCall<T> {
+        RpcCall {
+            request: JsonRpcRequest::new(method, params, self.next_request_id())
+                .with_output_index(output_index),
+            decode,
+        }
+    }
+
     /// Fetch a transaction from the chain by hash.
     ///
     /// RPC returns [TransactionWithStatusResponse]; we extract the transaction and convert to
@@ -272,20 +286,15 @@ impl RpcClient {
     ///
     /// * `tx_hash` - Transaction hash as 0x-prefixed hex string
     pub fn get_transaction(&self, tx_hash: &str) -> RpcCall<Transaction> {
-        RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_transaction",
-                params: vec![
-                    serde_json::Value::String(tx_hash.to_string()),
-                    serde_json::Value::String("0x2".to_string()),
-                    serde_json::Value::Null,
-                ],
-                id: self.next_request_id(),
-                output_index: None,
-            },
-            decode: decode_transaction,
-        }
+        self.rpc_call(
+            "get_transaction",
+            vec![
+                serde_json::Value::String(tx_hash.to_string()),
+                serde_json::Value::String("0x2".to_string()),
+                serde_json::Value::Null,
+            ],
+            decode_transaction,
+        )
     }
 
     /// Fetch a live cell by out point.
@@ -303,16 +312,7 @@ impl RpcClient {
             serde_json::Value::Bool(with_data),
             serde_json::Value::Bool(include_tx_pool),
         ];
-        Ok(RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_live_cell",
-                params,
-                id: self.next_request_id(),
-                output_index: None,
-            },
-            decode: decode_live_cell,
-        })
+        Ok(self.rpc_call("get_live_cell", params, decode_live_cell))
     }
 
     /// Resolve a cell by out_point: fetches the creating transaction and returns (output, data, block_hash).
@@ -322,20 +322,16 @@ impl RpcClient {
         out_point: &PackedOutPoint,
     ) -> RpcCall<(CellOutput, Bytes, Option<Byte32>)> {
         let output_index = ckb_types::prelude::Unpack::<u32>::unpack(&out_point.index());
-        RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_transaction",
-                params: vec![
-                    serde_json::Value::String(format!("0x{:x}", out_point.tx_hash())),
-                    serde_json::Value::String("0x2".to_string()),
-                    serde_json::Value::Null,
-                ],
-                id: self.next_request_id(),
-                output_index: Some(output_index),
-            },
-            decode: decode_cell_by_out_point,
-        }
+        self.rpc_call_with_output_index(
+            "get_transaction",
+            vec![
+                serde_json::Value::String(format!("0x{:x}", out_point.tx_hash())),
+                serde_json::Value::String("0x2".to_string()),
+                serde_json::Value::Null,
+            ],
+            output_index,
+            decode_cell_by_out_point,
+        )
     }
 
     /// Fetch a block header by block hash.
@@ -346,19 +342,14 @@ impl RpcClient {
     ///
     /// * `block_hash` - Block hash as 0x-prefixed hex string
     pub fn get_header(&self, block_hash: &str) -> RpcCall<HeaderView> {
-        RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_header",
-                params: vec![
-                    serde_json::Value::String(block_hash.to_string()),
-                    serde_json::Value::String("0x1".to_string()),
-                ],
-                id: self.next_request_id(),
-                output_index: None,
-            },
-            decode: decode_header,
-        }
+        self.rpc_call(
+            "get_header",
+            vec![
+                serde_json::Value::String(block_hash.to_string()),
+                serde_json::Value::String("0x1".to_string()),
+            ],
+            decode_header,
+        )
     }
 
     /// Fetch a block by block hash.
@@ -374,20 +365,15 @@ impl RpcClient {
         block_hash: &str,
         with_cycles: bool,
     ) -> RpcCall<(BlockView, Vec<Cycle>)> {
-        RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_block",
-                params: vec![
-                    serde_json::Value::String(block_hash.to_string()),
-                    serde_json::Value::String("0x2".to_string()),
-                    serde_json::Value::Bool(with_cycles),
-                ],
-                id: self.next_request_id(),
-                output_index: None,
-            },
-            decode: decode_block,
-        }
+        self.rpc_call(
+            "get_block",
+            vec![
+                serde_json::Value::String(block_hash.to_string()),
+                serde_json::Value::String("0x2".to_string()),
+                serde_json::Value::Bool(with_cycles),
+            ],
+            decode_block,
+        )
     }
 
     /// Fetch a block by block number.
@@ -403,19 +389,14 @@ impl RpcClient {
         block_number: u64,
         with_cycles: bool,
     ) -> RpcCall<(BlockView, Vec<Cycle>)> {
-        RpcCall {
-            request: JsonRpcRequest {
-                jsonrpc: "2.0",
-                method: "get_block_by_number",
-                params: vec![
-                    serde_json::Value::String(format!("0x{:x}", block_number)),
-                    serde_json::Value::String("0x2".to_string()),
-                    serde_json::Value::Bool(with_cycles),
-                ],
-                id: self.next_request_id(),
-                output_index: None,
-            },
-            decode: decode_block,
-        }
+        self.rpc_call(
+            "get_block_by_number",
+            vec![
+                serde_json::Value::String(format!("0x{:x}", block_number)),
+                serde_json::Value::String("0x2".to_string()),
+                serde_json::Value::Bool(with_cycles),
+            ],
+            decode_block,
+        )
     }
 }

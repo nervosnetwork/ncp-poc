@@ -1,6 +1,5 @@
 mod cli;
 mod cluster_prover;
-mod collect_vm_creation;
 mod collect_vm_syscalls;
 mod config;
 mod macros;
@@ -8,6 +7,8 @@ mod report;
 mod rpc_client;
 mod tx_converter;
 mod type_id;
+#[cfg(feature = "debug-utils")]
+mod util;
 mod vefier_context;
 
 use ckb_script::{ScriptGroup, ScriptGroupType, ScriptVersion};
@@ -16,10 +17,10 @@ use ckb_types::packed::{Byte32, RawTransaction};
 use ckb_types::prelude::*;
 use ckb_vm_syscall_tracer::generated::traces::Syscalls;
 use ckb_vm_syscall_tracer::{BinaryLocator, CollectorKey, CollectorResult};
-use ncp_types::TransactionProofContext;
 use ncp_types::error::{HostError, Result};
 use ncp_types::guest_output::GuestOutput;
-use sp1_sdk::{Elf, Prover, ProverClient, SP1Stdin, include_elf};
+use ncp_types::TransactionProofContext;
+use sp1_sdk::{include_elf, Elf, Prover, ProverClient, SP1Stdin};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,7 +28,7 @@ use std::time::Duration;
 use crate::cluster_prover::ClusterProver;
 use crate::collect_vm_syscalls::collect_vm_syscalls_for_group;
 use crate::report::{PersistExecutionReport, PersistProof};
-use crate::rpc_client::{DEFAULT_RPC_TIMEOUT_SECONDS, RpcClient};
+use crate::rpc_client::{RpcClient, DEFAULT_RPC_TIMEOUT_SECONDS};
 use crate::tx_converter::tx_to_mock_tx;
 use crate::type_id::is_type_id_group;
 use crate::vefier_context::VerifierGroupContext;
@@ -42,7 +43,6 @@ const GUEST_ELF: Elf = include_elf!("ckb-guest");
 /// Default timeout for cluster proving (6 hours).
 const DEFAULT_CLUSTER_TIMEOUT_HOURS: u64 = 6;
 
-// const TYPE_ID_ELF: &[u8] = include_bytes!("../type-id");
 pub struct HostExecutor {
     rpc_client: RpcClient,
     network: String,
@@ -88,12 +88,6 @@ impl HostExecutor {
         let mock_transaction = tx_to_mock_tx(&self.rpc_client, &transaction)
             .map_err(|e| HostError::MockTransactionConversion(e.to_string()))?;
         let raw_transaction = transaction.raw();
-
-        // Inject Type ID ELF if the transaction uses Type ID scripts.
-        // Type ID is a built-in CKB script with no on-chain binary, so we provide one.
-        // We will also need to override the code_hash of the Type ID script
-        // because we will never be able to match the magic constant TYPE_ID_CODE_HASH
-        // inject_type_id_if_needed(&mut mock_transaction);
 
         let (verifier_base, groups) = VerifierGroupContext::from_mock_transaction_with_groups(
             &mock_transaction,

@@ -1,6 +1,5 @@
 mod aggregator;
 mod cli;
-mod collect_vm_creation;
 mod collect_vm_syscalls;
 mod config;
 mod macros;
@@ -8,6 +7,8 @@ mod report;
 mod rpc_client;
 mod tx_converter;
 mod type_id;
+#[cfg(feature = "debug-utils")]
+mod util;
 mod vefier_context;
 pub mod workers;
 
@@ -38,7 +39,6 @@ pub use crate::config::HostConfig;
 const GUEST_WORKER_ELF: Elf = include_elf!("ckb-guest-worker");
 const GUEST_AGGREGATOR_ELF: Elf = include_elf!("ckb-guest-aggregator");
 
-// const TYPE_ID_ELF: &[u8] = include_bytes!("../type-id");
 #[allow(dead_code)]
 pub struct HostExecutor {
     rpc_client: RpcClient,

@@ -1,9 +1,19 @@
+//! Debug utilities for testing and inspecting trace data.
+//!
+//! This module is only compiled when the `debug-utils` feature is enabled:
+//! ```bash
+//! cargo build --features debug-utils
+//! ```
+
+#![cfg(feature = "debug-utils")]
+#![allow(dead_code)]
+
+use bytes::Bytes;
 use ckb_script::{ScriptGroupType, ScriptVersion};
 use ckb_types::{packed::RawTransaction, prelude::Entity};
 use ncp_types::ScriptGroupTraces;
 
 /// Print the values being sent to the guest
-#[allow(dead_code)]
 fn print_host_input(tx: &RawTransaction, script_traces: &[ScriptGroupTraces]) {
     println!("\n=== Sending to SP1 Guest ===");
     println!("\n--- Host: Values being sent ---");
